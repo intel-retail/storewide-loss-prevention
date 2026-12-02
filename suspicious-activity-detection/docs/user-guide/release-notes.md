@@ -7,6 +7,8 @@
 
 ## Version 2026.3.0
 
+**Release Date**: December 2026
+
 **New**:
 
 - Added support for the kitchen food-safety use case alongside the retail use case.
