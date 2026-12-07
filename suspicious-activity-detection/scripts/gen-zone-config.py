@@ -87,6 +87,8 @@ def main() -> None:
     zone_config = build_zone_config(data)
     ZONE_CONFIG.parent.mkdir(parents=True, exist_ok=True)
     ZONE_CONFIG.write_text(json.dumps(zone_config, indent=2) + "\n")
+    # A fresh file is the new baseline; an old benchmark backup would restore stale values.
+    ZONE_CONFIG.with_suffix(".json.bak").unlink(missing_ok=True)
     print(f"  Generated {ZONE_CONFIG} from {SCENE_CONFIG}")
 
 

@@ -432,6 +432,8 @@ patch-device:
 PERF_TOOLS_DIR := ../performance-tools/benchmark-scripts
 PERF_TOOLS_DOCKER_DIR := ../performance-tools/docker
 SWLP_STREAM_DENSITY := $(PERF_TOOLS_DIR)/swlp_stream_density.py
+# The benchmark helper must read/write the same zone_config.json that `make up` initialised with.
+BENCHMARK_ENV := RESOURCE_CONFIG=$(RESOURCE_CONFIG) ZONE_CONFIG="$(abspath $(USECASE_ZONE_CONFIG))"
 
 # Benchmark image configuration
 BENCHMARK_IMAGE ?= retail-benchmark:2026.3.0-rc1
@@ -493,7 +495,7 @@ benchmark: ## Run a single-scene benchmark (1 scene, measure latency)
 	@echo ""
 	mkdir -p $(RESULTS_PATH)
 	$(BENCHMARK_VENV) && \
-	RESOURCE_CONFIG=$(RESOURCE_CONFIG) python3 $(SWLP_STREAM_DENSITY) run $(CURDIR) \
+	$(BENCHMARK_ENV) python3 $(SWLP_STREAM_DENSITY) run $(CURDIR) \
 		--single_run \
 		--scenes 1 \
 		--target_latency_ms $(BENCHMARK_TARGET_LATENCY_MS) \
@@ -501,7 +503,7 @@ benchmark: ## Run a single-scene benchmark (1 scene, measure latency)
 		--init_duration $(BENCHMARK_INIT_DURATION) \
 		--stabilise_duration $(BENCHMARK_STABILISE_DURATION) \
 		--results_dir $(CURDIR)/$(RESULTS_PATH); \
-	rc=$$?; $(MAKE) down; exit $$rc
+	rc=$$?; $(MAKE) down; $(BENCHMARK_ENV) python3 $(SWLP_STREAM_DENSITY) clean $(CURDIR) || true; exit $$rc
 
 .PHONY: benchmark-stream-density
 benchmark-stream-density: ## Iteratively increase scenes until latency threshold is reached
@@ -520,7 +522,7 @@ benchmark-stream-density: ## Iteratively increase scenes until latency threshold
 	@echo ""
 	mkdir -p $(RESULTS_PATH)
 	$(BENCHMARK_VENV) && \
-	RESOURCE_CONFIG=$(RESOURCE_CONFIG) python3 $(SWLP_STREAM_DENSITY) run $(CURDIR) \
+	$(BENCHMARK_ENV) python3 $(SWLP_STREAM_DENSITY) run $(CURDIR) \
 		--target_latency_ms $(BENCHMARK_TARGET_LATENCY_MS) \
 		--latency_metric $(BENCHMARK_LATENCY_METRIC) \
 		--scene_increment $(BENCHMARK_SCENE_INCREMENT) \
@@ -529,7 +531,7 @@ benchmark-stream-density: ## Iteratively increase scenes until latency threshold
 		--max_iterations $(BENCHMARK_MAX_ITERATIONS) \
 		--min_throughput_ratio $(BENCHMARK_MIN_THROUGHPUT_RATIO) \
 		--results_dir $(CURDIR)/$(RESULTS_PATH); \
-	rc=$$?; $(MAKE) down; exit $$rc
+	rc=$$?; $(MAKE) down; $(BENCHMARK_ENV) python3 $(SWLP_STREAM_DENSITY) clean $(CURDIR) || true; exit $$rc
 
 .PHONY: consolidate-metrics
 consolidate-metrics: ## Consolidate benchmark metrics from results/ into a CSV
@@ -547,21 +549,21 @@ consolidate-metrics: ## Consolidate benchmark metrics from results/ into a CSV
 stream-density: benchmark-stream-density ## Alias for benchmark-stream-density
 
 .PHONY: generate-stream-density
-generate-stream-density:
+generate-stream-density: gen-zone-config
 	@echo "Generating stream-density overrides only..."
 	$(BENCHMARK_VENV) && \
-	python3 $(SWLP_STREAM_DENSITY) generate $(CURDIR)
+	$(BENCHMARK_ENV) python3 $(SWLP_STREAM_DENSITY) generate $(CURDIR)
 	@echo "To start: make demo"
 
 .PHONY: clean-stream-density
 clean-stream-density:
 	$(BENCHMARK_VENV) && \
-	python3 $(SWLP_STREAM_DENSITY) clean $(CURDIR)
+	$(BENCHMARK_ENV) python3 $(SWLP_STREAM_DENSITY) clean $(CURDIR)
 
 .PHONY: down-stream-density
 down-stream-density:
 	$(BENCHMARK_VENV) && \
-	python3 $(SWLP_STREAM_DENSITY) down $(CURDIR)
+	$(BENCHMARK_ENV) python3 $(SWLP_STREAM_DENSITY) down $(CURDIR)
 
 # ---- Build ----
 
