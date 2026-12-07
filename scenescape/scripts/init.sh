@@ -31,7 +31,9 @@ SECRETS_DIR="${SCENESCAPE_DIR}/secrets"
 ENV_FILE="${APP_DIR}/docker/.env"
 APP_ENV_FILE="${APP_DIR}/.env"
 SAMPLE_DATA_DIR="${SCENESCAPE_DIR}/sample_data"
-ZONE_CONFIG="${ZONE_CONFIG:-${APP_DIR}/configs/zone_config.json}"
+# shellcheck source=zone-config.sh
+. "${SCRIPT_DIR}/zone-config.sh"
+resolve_zone_config "${APP_DIR}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -62,6 +64,9 @@ chmod 644 "${SECRETS_DIR}"/certs/*.key "${SECRETS_DIR}"/ca/*.key 2>/dev/null || 
 echo -e "${YELLOW}[2/4] Reading zone_config.json...${NC}"
 if [ ! -f "${ZONE_CONFIG}" ]; then
     echo -e "${RED}ERROR: zone_config.json not found at ${ZONE_CONFIG}${NC}"
+    if [ -d "${APP_DIR}/configs/usecase" ]; then
+        echo "  Generate it with: make gen-zone-config USE_CASE=${USE_CASE:-retail}  (from ${APP_DIR})"
+    fi
     exit 1
 fi
 
@@ -562,6 +567,16 @@ SAD_MQTT_INGEST_ENABLED=${SAD_MQTT_INGEST_ENABLED:-true}
 HOST_UID=$(id -u)
 HOST_GID=$(id -g)
 EOF
+
+# Opt-in: only stream-density benchmarks pass this; normal init leaves scene-import at its default of 1.
+if [ -n "${STREAM_DENSITY:-}" ]; then
+    if ! [[ "${STREAM_DENSITY}" =~ ^[1-9][0-9]*$ ]]; then
+        echo -e "${RED}ERROR: STREAM_DENSITY must be a positive integer, got '${STREAM_DENSITY}'${NC}"
+        exit 1
+    fi
+    echo "STREAM_DENSITY=${STREAM_DENSITY}" >> "${ENV_FILE}"
+    echo "  Stream density: ${STREAM_DENSITY}"
+fi
 
 # Seed benchmark knobs into the app-level .env for POI only, on first run.
 # Unlike the rest of this script, this is a SEED-IF-MISSING operation, not a

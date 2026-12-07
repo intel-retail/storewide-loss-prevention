@@ -15,8 +15,8 @@ suspicious-activity-detection/docker/.env.bak
 
 # Generated from configs/scene-config.yaml by scripts/gen-zone-config.py
 suspicious-activity-detection/configs/zone_config.json
-suspicious-activity-detection/configs/usecase/kitchen/zone_config.json
-suspicious-activity-detection/configs/usecase/retail/zone_config.json
+suspicious-activity-detection/configs/usecase/*/zone_config.json
+suspicious-activity-detection/configs/usecase/*/zone_config.json.bak
 
 # Generated secrets
 scenescape/secrets/ca/
