@@ -1,48 +1,26 @@
 # Release Notes
 
-- [Version 2026.3.0-rc2](#version-20263-rc2)
-- [Version 2026.3.0-rc1](#version-20263-rc1)
-- [Version 2026.2.0](#version-20260)
+- [Version 2026.3.0](#version-202630)
+- [Version 2026.2.0](#version-202620)
 - [Version 1.1.0](#version-110)
 - [Version 1.0.0](#version-100)
 
-## Current Release
+## Version 2026.3.0
 
-### Version 2026.3.0-rc2
-
-**Release Date**: November 2026
+**Release Date**: December 2026
 
 **New**:
 
-- **Scenescape images**: Scenescape manager, controller and analytics
-  images now default to `2026.3.0-rc2` in `configs/zone_config.json`
-- **DL Streamer pipeline server**: bumped to `2026.3.0-ubuntu24-rc2` in
-  `configs/zone_config.json` and in the benchmark stream-density override
-  generator (`benchmark/poi_scaling.py`)
-- **POI images**: All container images (`poi-backend`, `poi-ui`,
-  `alert-agent-service` and `retail-benchmark`) now default to the
-  `2026.3.0-rc2` tag (`TAG` in the Makefile and `.env.example`)
+- **Scenescape images**: The Scenescape manager, controller, and analytics
+  images now default to `2026.3.0-rc3` in `configs/zone_config.json`
+- **Deep Learning Streamer Pipeline Server (DL Streamer Pipeline Server)**:
+  Updated to `2026.3.0-ubuntu24-rc3` in `configs/zone_config.json` and in the
+  benchmark stream-density override generator (`benchmark/poi_scaling.py`)
+- **Person of Interest (POI) images**: All container images (`poi-backend`,
+  `poi-ui`, `alert-agent-service`, and `retail-benchmark`) now default to the
+  `2026.3.0-rc3` tag (`TAG` in the Makefile and `.env.example`)
 
-## Previous Releases
-
-### Version 2026.3.0-rc1
-
-**Release Date**: November 2026
-
-**New**:
-
-- **Image tag alignment**: All container images (`poi-backend`, `poi-ui`,
-  `alert-agent-service`, `retail-benchmark`, Scenescape controller/manager and
-  the DL Streamer pipeline server) now default to the `2026.3.0-rc1` release
-  tag, matching the Suspicious Activity Detection application
-- **DL Streamer pipeline server**: bumped to `2026.3.0-ubuntu24-rc1` in
-  `configs/zone_config.json` and in the benchmark stream-density override
-  generator (`benchmark/poi_scaling.py`)
-- **Makefile default tag**: `TAG` now defaults to `2026.3.0-rc1` instead of
-  `latest`, so `make build`/`make up` produce and consume correctly versioned
-  images without extra configuration
-
-### Version 2026.2.0
+## Version 2026.2.0
 
 **Release Date**: August 2026
 
@@ -59,7 +37,7 @@
   must be placed manually in `scenescape/sample_data/` (no automatic download
   exists)
 
-### Version 1.1.0
+## Version 1.1.0
 
 **Release Date**: May 2026
 
@@ -99,7 +77,7 @@
   OpenVINO™ enrollment and DL Streamer runtime)
 - Resolved merge conflicts from suryam/poi branch (entry/exit grouped tracks)
 
-### Version 1.0.0
+## Version 1.0.0
 
 **Release Date**: April 2026
 
