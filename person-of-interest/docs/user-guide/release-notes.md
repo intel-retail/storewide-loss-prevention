@@ -12,13 +12,13 @@
 **New**:
 
 - **Scenescape images**: The Scenescape manager, controller, and analytics
-  images now default to `2026.3.0-rc3` in `configs/zone_config.json`
+  images now default to `2026.3.0` in `configs/zone_config.json`
 - **Deep Learning Streamer Pipeline Server (DL Streamer Pipeline Server)**:
-  Updated to `2026.3.0-ubuntu24-rc3` in `configs/zone_config.json` and in the
+  Updated to `2026.3.0-ubuntu24` in `configs/zone_config.json` and in the
   benchmark stream-density override generator (`benchmark/poi_scaling.py`)
 - **Person of Interest (POI) images**: All container images (`poi-backend`,
   `poi-ui`, `alert-agent-service`, and `retail-benchmark`) now default to the
-  `2026.3.0-rc3` tag (`TAG` in the Makefile and `.env.example`)
+  `2026.3.0` tag (`TAG` in the Makefile and `.env.example`)
 
 ## Version 2026.2.0
 

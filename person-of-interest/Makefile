@@ -191,6 +191,13 @@ BENCHMARK_MIN_THROUGHPUT_RATIO ?= 0.5
 # or this limit is hit.  Default covers ~3 video cycles (~55s each).
 # Increase for CPU mode: MAX_ALERT_WAIT=300 make benchmark-stream-density DEVICE=all-cpu.env
 BENCHMARK_MAX_ALERT_WAIT ?= 180
+# KPI window: steady_state excludes samples captured before stabilisation
+# ended (reported separately); startup_inclusive keeps them.
+BENCHMARK_LATENCY_WINDOW ?= steady_state
+# Seconds of steady-state collection after stabilisation (~33 s video loop).
+BENCHMARK_MEASURE_DURATION ?= 120
+# all_cameras: target must hold for every active camera; new_camera: only the added one.
+BENCHMARK_LATENCY_SCOPE ?= all_cameras
 
 # Short-name aliases
 ifdef TARGET_LATENCY_MS
@@ -213,7 +220,7 @@ BENCHMARK_VENV := cd $(PERF_TOOLS_DIR) && \
 	pip3 install -q -e . && \
 	cd $(CURDIR)
 
-TAG ?= 2026.3.0-rc3
+TAG ?= 2026.3.0
 export TAG
 REGISTRY_BENCHMARK ?= intel/retail-benchmark:$(TAG)
 
@@ -389,7 +396,8 @@ poi-benchmark: ## Run a single-scene POI benchmark (detection-to-alert latency)
 	@echo "╚══════════════════════════════════════════════════════════════════╝"
 	@echo "  Device:         $(DEVICE)"
 	@echo "  Target Latency: $(BENCHMARK_TARGET_LATENCY_MS)ms"
-	@echo "  Duration:       $(BENCHMARK_DURATION)s (exits early on alert)"
+	@echo "  Latency Metric: $(BENCHMARK_LATENCY_METRIC) ($(BENCHMARK_LATENCY_WINDOW), $(BENCHMARK_LATENCY_SCOPE))"
+	@echo "  Duration:       $(BENCHMARK_DURATION)s alert wait + $(BENCHMARK_STABILISE_DURATION)s stabilise + $(BENCHMARK_MEASURE_DURATION)s measure"
 	@echo "  Results Dir:    $(RESULTS_PATH)"
 	@echo ""
 	mkdir -p $(RESULTS_PATH)
@@ -408,6 +416,10 @@ poi-benchmark: ## Run a single-scene POI benchmark (detection-to-alert latency)
 		--app_dir $(CURDIR) \
 		--target_latency_ms $(BENCHMARK_TARGET_LATENCY_MS) \
 		--latency_metric $(BENCHMARK_LATENCY_METRIC) \
+		--latency_window $(BENCHMARK_LATENCY_WINDOW) \
+		--latency_scope $(BENCHMARK_LATENCY_SCOPE) \
+		--measure_duration $(BENCHMARK_MEASURE_DURATION) \
+		--stabilise_duration $(BENCHMARK_STABILISE_DURATION) \
 		--results_dir $(CURDIR)/$(RESULTS_PATH) \
 		--resource_config $(BENCHMARK_RESOURCE_CONFIG)
 .PHONY: poi-benchmark-stream-density
@@ -417,7 +429,8 @@ poi-benchmark-stream-density: ## Iteratively increase scenes until POI latency t
 	@echo "╚══════════════════════════════════════════════════════════════════╝"
 	@echo "  Device:           $(DEVICE)"
 	@echo "  Target Latency:   $(BENCHMARK_TARGET_LATENCY_MS)ms"
-	@echo "  Latency Metric:   $(BENCHMARK_LATENCY_METRIC)"
+	@echo "  Latency Metric:   $(BENCHMARK_LATENCY_METRIC) ($(BENCHMARK_LATENCY_WINDOW), $(BENCHMARK_LATENCY_SCOPE))"
+	@echo "  Measure:          $(BENCHMARK_MEASURE_DURATION)s after stabilise"
 	@echo "  Scene Increment:  +$(BENCHMARK_SCENE_INCREMENT) per iteration"
 	@echo "  Init Duration:    $(BENCHMARK_INIT_DURATION)s"
 	@echo "  Stabilise:        $(BENCHMARK_STABILISE_DURATION)s"
@@ -437,9 +450,12 @@ poi-benchmark-stream-density: ## Iteratively increase scenes until POI latency t
 		--app_dir $(CURDIR) \
 		--target_latency_ms $(BENCHMARK_TARGET_LATENCY_MS) \
 		--latency_metric $(BENCHMARK_LATENCY_METRIC) \
+		--latency_window $(BENCHMARK_LATENCY_WINDOW) \
+		--latency_scope $(BENCHMARK_LATENCY_SCOPE) \
+		--measure_duration $(BENCHMARK_MEASURE_DURATION) \
+		--stabilise_duration $(BENCHMARK_STABILISE_DURATION) \
 		--scene_increment $(BENCHMARK_SCENE_INCREMENT) \
 		--init_duration $(BENCHMARK_INIT_DURATION) \
-		--stabilise_duration $(BENCHMARK_STABILISE_DURATION) \
 		--max_iterations $(BENCHMARK_MAX_ITERATIONS) \
 		--max_alert_wait $(BENCHMARK_MAX_ALERT_WAIT) \
 		--results_dir $(CURDIR)/$(RESULTS_PATH) \
