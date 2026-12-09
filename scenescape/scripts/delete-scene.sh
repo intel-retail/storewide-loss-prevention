@@ -14,7 +14,9 @@ if [ -z "${APP_DIR}" ]; then
 fi
 
 APP_DIR="$(cd "${APP_DIR}" && pwd)"
-ZONE_CONFIG="${ZONE_CONFIG:-${APP_DIR}/configs/zone_config.json}"
+# shellcheck source=zone-config.sh
+. "${SCRIPT_DIR}/zone-config.sh"
+resolve_zone_config "${APP_DIR}"
 ENV_FILE="${APP_DIR}/docker/.env"
 
 if [ ! -f "${ZONE_CONFIG}" ]; then
