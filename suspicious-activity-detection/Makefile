@@ -7,7 +7,7 @@
 # No Scenescape source checkout required.
 # Scenescape-specific targets are in scenescape/Makefile.
 
-TAG ?= 2026.3.0-rc3
+TAG ?= 2026.3.0
 REGISTRY ?= true
 
 SCENESCAPE_DIR := ../scenescape
@@ -436,7 +436,7 @@ SWLP_STREAM_DENSITY := $(PERF_TOOLS_DIR)/swlp_stream_density.py
 BENCHMARK_ENV := RESOURCE_CONFIG=$(RESOURCE_CONFIG) ZONE_CONFIG="$(abspath $(USECASE_ZONE_CONFIG))"
 
 # Benchmark image configuration
-BENCHMARK_IMAGE ?= retail-benchmark:2026.3.0-rc1
+BENCHMARK_IMAGE ?= retail-benchmark:2026.3.0
 REGISTRY_BENCHMARK ?= intel/retail-benchmark:$(TAG)
 
 .PHONY: fetch-benchmark
