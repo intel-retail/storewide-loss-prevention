@@ -684,7 +684,8 @@ class EventConsumer:
             self._store_alert_thumbnail(alert.alert_id, object_id, display_camera, thumbnail_b64)
             thumbnail_path = f"/api/v1/thumbnail/{alert.alert_id}"
         elif self._event_repo and capture_future is not None:
-            thumbnail_path = f"/api/v1/thumbnail/{alert.alert_id}"
+            # Path left empty: the capture may fail, and an empty path lets
+            # the timeline fall back to the object_id thumbnail.
             capture_future.add_done_callback(
                 lambda f, a=alert.alert_id: self._on_thumbnail_captured(f, a, object_id, display_camera)
             )

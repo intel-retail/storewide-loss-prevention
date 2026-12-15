@@ -319,12 +319,15 @@ class TestEventConsumer:
 
         future.result.assert_not_called()
         observer_cb.assert_called_once()
-        assert observer_cb.call_args[0][0].alert.match["thumbnail_path"] == "/api/v1/thumbnail/alert-test"
+        # Never advertise a thumbnail that may not exist
+        assert observer_cb.call_args[0][0].alert.match["thumbnail_path"] == ""
+        assert consumer._events.store_movement.call_args[1]["thumbnail_path"] is None
 
-        # Background capture completes later and is stored under the alert id
+        # Background capture completes later and is stored under both keys
         future.result.return_value = "late-thumb"
         future.add_done_callback.call_args[0][0](future)
         consumer._event_repo.store_thumbnail.assert_any_call("alert-test", "late-thumb", ttl=3600)
+        assert consumer._event_repo.store_thumbnail.call_count == 2
 
     # ── Objects as list format ──────────────────────────────────────────────
 
