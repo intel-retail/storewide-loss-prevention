@@ -118,7 +118,8 @@ services:
       --brokerauth /run/secrets/browser.auth
       --brokerrootcert /run/secrets/certs/scenescape-ca.pem
     healthcheck:
-      test: "curl --insecure -X GET https://web.scenescape.intel.com:443/api/v1/database-ready | grep 'true'"
+      # /api/v1/database-ready answers loopback callers only (Scenescape 2026.3+).
+      test: "curl --insecure -s --noproxy '*' https://127.0.0.1:443/api/v1/database-ready | grep 'true'"
       interval: 10s
       timeout: 120s
       retries: 10
