@@ -43,6 +43,7 @@ class TestEventConsumer:
         events = MagicMock()
 
         alert_service = MagicMock()
+        alert_service.is_duplicate.return_value = False
         alert_service.create_alert_payload.return_value = AlertPayload(
             alert_id="alert-test",
             poi_id="poi-match",
@@ -247,6 +248,83 @@ class TestEventConsumer:
         observer_cb.assert_called_once()
         event = observer_cb.call_args[0][0]
         assert event.object_id == "cam:Camera_01:99"
+
+    def test_duplicate_match_skips_thumbnail_and_alert(self):
+        match = MatchResult(poi_id="poi-m", similarity_score=0.85, faiss_distance=0.85)
+        consumer, _, events, alert_service, bus = self._make_consumer(match_result=match)
+        alert_service.is_duplicate.return_value = True
+        observer_cb = MagicMock()
+        bus.subscribe("match_found", observer_cb)
+
+        with patch("backend.consumers.mqtt_consumer.grab_frame_now", return_value="frame"), \
+             patch("backend.consumers.mqtt_consumer.base64_to_frame",
+                   return_value=np.zeros((480, 640, 3), np.uint8)), \
+             patch("backend.consumers.mqtt_consumer.submit_capture") as capture:
+            consumer.handle_event(_CAM_TOPIC, self._make_camera_payload(person_id=5))
+
+        alert_service.is_duplicate.assert_called_once_with("cam:Camera_01:5", "poi-m")
+        alert_service.create_alert_payload.assert_not_called()
+        consumer._event_repo.store_thumbnail.assert_not_called()
+        capture.assert_not_called()
+        observer_cb.assert_not_called()
+        # Match still recorded on the timeline
+        assert events.store_movement.call_args[1]["poi_id"] == "poi-m"
+
+    def test_frame_decoded_once_per_message_and_reused_for_thumbnail(self):
+        match = MatchResult(poi_id="poi-m", similarity_score=0.85, faiss_distance=0.85)
+        consumer, _, _, _, _ = self._make_consumer(match_result=match)
+        payload = self._make_camera_payload(person_id=1)
+        second = json.loads(json.dumps(payload["objects"]["person"][0]))
+        second["id"] = 2
+        payload["objects"]["person"].append(second)
+
+        with patch("backend.consumers.mqtt_consumer.grab_frame_now", return_value="frame") as grab, \
+             patch("backend.consumers.mqtt_consumer.base64_to_frame",
+                   return_value=np.zeros((480, 640, 3), np.uint8)) as decode, \
+             patch("backend.consumers.mqtt_consumer.frame_to_base64_jpeg", return_value="crop"), \
+             patch("backend.consumers.mqtt_consumer.submit_capture") as capture:
+            consumer.handle_event(_CAM_TOPIC, payload)
+
+        assert grab.call_count == 1
+        assert decode.call_count == 1
+        capture.assert_not_called()
+        consumer._event_repo.store_thumbnail.assert_any_call("alert-test", "crop", ttl=3600)
+
+    def test_uses_frame_and_receive_time_supplied_by_adapter(self):
+        match = MatchResult(poi_id="poi-m", similarity_score=0.85, faiss_distance=0.85)
+        consumer, _, _, alert_service, _ = self._make_consumer(match_result=match)
+
+        with patch("backend.consumers.mqtt_consumer.grab_frame_now") as grab, \
+             patch("backend.consumers.mqtt_consumer.base64_to_frame",
+                   return_value=np.zeros((480, 640, 3), np.uint8)) as decode, \
+             patch("backend.consumers.mqtt_consumer.frame_to_base64_jpeg", return_value="crop"):
+            consumer.handle_event(
+                _CAM_TOPIC, self._make_camera_payload(), received_ms=1234, frame_b64="snap",
+            )
+
+        grab.assert_not_called()
+        decode.assert_called_once_with("snap")
+        assert alert_service.create_alert_payload.call_args[1]["mqtt_receive_time_ms"] == 1234
+
+    def test_rtsp_thumbnail_fallback_does_not_block(self):
+        match = MatchResult(poi_id="poi-m", similarity_score=0.85, faiss_distance=0.85)
+        consumer, _, _, _, bus = self._make_consumer(match_result=match)
+        observer_cb = MagicMock()
+        bus.subscribe("match_found", observer_cb)
+        future = MagicMock()
+
+        with patch("backend.consumers.mqtt_consumer.grab_frame_now", return_value=None), \
+             patch("backend.consumers.mqtt_consumer.submit_capture", return_value=future):
+            consumer.handle_event(_CAM_TOPIC, self._make_camera_payload())
+
+        future.result.assert_not_called()
+        observer_cb.assert_called_once()
+        assert observer_cb.call_args[0][0].alert.match["thumbnail_path"] == "/api/v1/thumbnail/alert-test"
+
+        # Background capture completes later and is stored under the alert id
+        future.result.return_value = "late-thumb"
+        future.add_done_callback.call_args[0][0](future)
+        consumer._event_repo.store_thumbnail.assert_any_call("alert-test", "late-thumb", ttl=3600)
 
     # ── Objects as list format ──────────────────────────────────────────────
 

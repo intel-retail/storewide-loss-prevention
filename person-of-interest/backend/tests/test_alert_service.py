@@ -62,6 +62,14 @@ class TestAlertService:
         strategy.send.assert_not_called()  # Dedup prevents dispatch
         event_repo.store_alert.assert_not_called()
 
+    def test_is_duplicate_uses_dispatch_dedup_keys(self):
+        service, _, event_repo, _, _ = self._make_service(is_sent=True)
+
+        assert service.is_duplicate("uuid-1", "poi-a") is True
+        event_repo.is_alert_sent.assert_called_with("uuid-1")
+        service.is_duplicate("cam:Camera_01:3", "poi-a")
+        event_repo.is_alert_sent.assert_called_with("cam:Camera_01:3:poi-a")
+
     def test_multiple_strategies(self):
         s1 = MagicMock()
         s1.name.return_value = "s1"

@@ -121,16 +121,37 @@ class EventConsumer:
         self._event_repo = event_repo  # used for thumbnail Redis ops
         self._detection_index = detection_index  # DetectionIndexRepository or None
 
-    def handle_event(self, topic: str, payload: dict) -> None:
-        """Route incoming MQTT message to the appropriate handler."""
+    def handle_event(
+        self,
+        topic: str,
+        payload: dict,
+        received_ms: Optional[int] = None,
+        frame_b64: Optional[str] = None,
+    ) -> None:
+        """Route incoming MQTT message to the appropriate handler.
+
+        Args:
+            topic: MQTT topic the message arrived on.
+            payload: Decoded JSON payload.
+            received_ms: Wall-clock ms when the message arrived from the broker.
+                Defaults to now (handler start) when not supplied.
+            frame_b64: Camera frame paired with this detection at arrival time.
+                When omitted the frame is looked up from the frame cache.
+        """
         if CAMERA_TOPIC_RE.match(topic):
-            self._handle_camera_event(topic, payload)
+            self._handle_camera_event(topic, payload, received_ms, frame_b64)
         elif EXTERNAL_TOPIC_RE.match(topic):
             self._handle_external_event(topic, payload)
 
     # ── Primary: camera topic face embeddings ───────────────────────────────
 
-    def _handle_camera_event(self, topic: str, payload: dict) -> None:
+    def _handle_camera_event(
+        self,
+        topic: str,
+        payload: dict,
+        received_ms: Optional[int] = None,
+        frame_b64: Optional[str] = None,
+    ) -> None:
         """Process scenescape/data/camera/{camera_id} messages.
 
         Extracts face sub_object embeddings (face-reidentification-retail-0095)
@@ -145,7 +166,7 @@ class EventConsumer:
         if not m:
             return
 
-        mqtt_receive_time_ms = int(time.time() * 1000)
+        mqtt_receive_time_ms = received_ms if received_ms else int(time.time() * 1000)
         camera_id = m.group("camera_id")
         timestamp = payload.get("timestamp", "")
 
@@ -181,6 +202,12 @@ class EventConsumer:
             return
 
         seen_ids: set = set()
+
+        # The frame is the same for every person in this message: fetch and
+        # decode it at most once, lazily (only if a person needs it).
+        frame_fetched = frame_b64 is not None
+        frame_np: Optional[np.ndarray] = None
+        frame_decoded = False
 
         for obj in persons:
             person_int_id = obj.get("id")
@@ -381,12 +408,13 @@ class EventConsumer:
                     log.debug("DetectionIndex.add failed for %s", object_id, exc_info=True)
 
             # ── Track-level entry / last-seen frames ──────────────────────────
-            # Grab the frame synchronously RIGHT NOW — the MQTTAdapter already cached
-            # the image for this camera (image topic message arrives BEFORE the
-            # detection message on the same connection because sscape_adapter publishes
-            # them in that order in the same processFrame() call).
-            # grab_frame_now() is O(1) and never blocks the consumer thread.
-            frame_b64: Optional[str] = grab_frame_now(camera_id, timestamp)
+            # The frame for this detection is either supplied by the MQTT adapter
+            # (snapshotted when the detection arrived) or grabbed from the inline
+            # cache (image topic message arrives BEFORE the detection on the same
+            # connection).  Fetched and decoded once per message, not per person.
+            if not frame_fetched:
+                frame_b64 = grab_frame_now(camera_id, timestamp)
+                frame_fetched = True
             if not frame_b64:
                 log.debug("No frame available for camera=%s at ts=%s", camera_id, timestamp)
 
@@ -396,9 +424,11 @@ class EventConsumer:
             frame_b64_cropped: Optional[str] = None
             _crop_box = person_bbox or best_face_bbox
             if frame_b64 and _crop_box:
-                _frame_np = base64_to_frame(frame_b64)
-                if _frame_np is not None:
-                    _cropped = crop_bbox(_frame_np, _crop_box)
+                if not frame_decoded:
+                    frame_np = base64_to_frame(frame_b64)
+                    frame_decoded = True
+                if frame_np is not None:
+                    _cropped = crop_bbox(frame_np, _crop_box)
                     if _cropped is not None and _cropped.size > 0:
                         frame_b64_cropped = frame_to_base64_jpeg(_cropped)
             if frame_b64_cropped is None:
@@ -439,6 +469,7 @@ class EventConsumer:
                 bounding_box=person_bbox,
                 face_bbox=best_face_bbox,
                 mqtt_receive_time_ms=mqtt_receive_time_ms,
+                thumbnail_b64=frame_b64_cropped,
             )
 
     # ── Secondary: external topic (monitoring / UUID tracking only) ──────────
@@ -556,6 +587,7 @@ class EventConsumer:
         bounding_box,
         mqtt_receive_time_ms: int = 0,
         face_bbox=None,
+        thumbnail_b64: Optional[str] = None,
     ) -> None:
         """Run FAISS lookup and emit alerts for a confirmed detection.
 
@@ -563,6 +595,8 @@ class EventConsumer:
             bounding_box: person-level bbox (used for alert metadata / context).
             face_bbox: face sub_object bbox that produced the embedding
                        (used for thumbnail crop — guarantees same person).
+            thumbnail_b64: person crop already built from this detection's
+                       frame by the caller; reused as the alert thumbnail.
         """
         display_camera = camera_id or "unknown"
 
@@ -606,37 +640,27 @@ class EventConsumer:
             self._event_repo.set_match_metadata(object_id, match_meta, ttl=3600)
             log.debug("Match metadata written to Redis for uuid=%s", object_id)
 
-        # Capture thumbnail — crop the MATCHED PERSON from the inline-cached frame.
-        # Uses the person body bounding_box (head-to-toe) rather than face_bbox
-        # so the thumbnail shows the full person, not just a tight face crop.
-        # Each alert gets its own thumbnail keyed by a unique alert-thumbnail ID.
-        thumbnail_b64: Optional[str] = None
-        if camera_id:
-            b64 = grab_frame_now(camera_id, timestamp)
-            crop_box = bounding_box or face_bbox
-            if b64 is not None and crop_box:
-                frame = base64_to_frame(b64)
-                if frame is not None:
-                    cropped = crop_bbox(frame, crop_box)
-                    if cropped is not None and cropped.size > 0:
-                        thumbnail_b64 = frame_to_base64_jpeg(cropped)
-                    else:
-                        log.warning(
-                            "Face crop failed for uuid=%s camera=%s face_bbox=%s — using full frame",
-                            object_id, camera_id, crop_box,
-                        )
-                if thumbnail_b64 is None:
-                    thumbnail_b64 = b64  # fall back to full frame
-            if b64 is not None and thumbnail_b64 is None:
-                thumbnail_b64 = b64  # no crop_box but valid frame — use full frame
-            if thumbnail_b64 is None:
-                # MQTT ring buffer empty — fall back to async RTSP capture
-                future = submit_capture(camera_id, crop_box, timestamp)
-                try:
-                    thumbnail_b64 = future.result(timeout=6)
-                except Exception:
-                    thumbnail_b64 = None
-                    log.warning("Thumbnail timed out or failed for uuid=%s camera=%s", object_id, camera_id)
+        # Already alerted in this dedup window: record the match on the
+        # timeline but skip the thumbnail and alert payload, which the alert
+        # service would discard anyway.
+        if self._alerts.is_duplicate(object_id, match.poi_id):
+            self._events.store_movement(
+                object_id=object_id,
+                timestamp=timestamp,
+                camera_id=display_camera,
+                region=display_camera,
+                poi_id=match.poi_id,
+            )
+            log.debug("Duplicate match for uuid=%s poi=%s — alert skipped", object_id, match.poi_id)
+            return
+
+        # Thumbnail: the caller already cropped the matched person (body bbox,
+        # falling back to face bbox, then full frame) from this detection's
+        # frame.  If no frame was available, capture one from RTSP in the
+        # background so this thread never blocks on it.
+        capture_future = None
+        if camera_id and thumbnail_b64 is None:
+            capture_future = submit_capture(camera_id, bounding_box or face_bbox, timestamp)
         elif not camera_id:
             log.warning("No camera_id for uuid=%s — thumbnail skipped (visibility empty)", object_id)
 
@@ -654,17 +678,15 @@ class EventConsumer:
         )
 
         # Store the thumbnail keyed by alert_id (immutable — each alert gets
-        # its own face crop, never overwritten by later detections).
+        # its own crop, never overwritten by later detections).
         thumbnail_path = ""
-        if thumbnail_b64 and self._event_repo:
-            thumb_key = alert.alert_id
-            self._event_repo.store_thumbnail(thumb_key, thumbnail_b64, ttl=3600)
-            thumbnail_path = f"/api/v1/thumbnail/{thumb_key}"
-            # Also store under object_id for backward compat (timeline, search)
-            self._event_repo.store_thumbnail(object_id, thumbnail_b64, ttl=3600)
-            log.info(
-                "Thumbnail stored: alert=%s uuid=%s camera=%s face_crop=%s",
-                alert.alert_id, object_id, display_camera, face_bbox is not None,
+        if self._event_repo and thumbnail_b64:
+            self._store_alert_thumbnail(alert.alert_id, object_id, display_camera, thumbnail_b64)
+            thumbnail_path = f"/api/v1/thumbnail/{alert.alert_id}"
+        elif self._event_repo and capture_future is not None:
+            thumbnail_path = f"/api/v1/thumbnail/{alert.alert_id}"
+            capture_future.add_done_callback(
+                lambda f, a=alert.alert_id: self._on_thumbnail_captured(f, a, object_id, display_camera)
             )
 
         # Update alert payload with the per-alert thumbnail path
@@ -686,3 +708,26 @@ class EventConsumer:
             timestamp=timestamp,
             mqtt_receive_time_ms=mqtt_receive_time_ms,
         ))
+
+    def _store_alert_thumbnail(
+        self, alert_id: str, object_id: str, camera_id: str, thumbnail_b64: str,
+    ) -> None:
+        """Store an alert thumbnail under the alert_id and the object_id."""
+        self._event_repo.store_thumbnail(alert_id, thumbnail_b64, ttl=3600)
+        # Also store under object_id for backward compat (timeline, search)
+        self._event_repo.store_thumbnail(object_id, thumbnail_b64, ttl=3600)
+        log.info("Thumbnail stored: alert=%s uuid=%s camera=%s", alert_id, object_id, camera_id)
+
+    def _on_thumbnail_captured(self, future, alert_id: str, object_id: str, camera_id: str) -> None:
+        """Store a background RTSP thumbnail capture once it completes."""
+        try:
+            thumbnail_b64 = future.result()
+        except Exception:
+            thumbnail_b64 = None
+        if not thumbnail_b64:
+            log.warning("Thumbnail capture failed for uuid=%s camera=%s", object_id, camera_id)
+            return
+        try:
+            self._store_alert_thumbnail(alert_id, object_id, camera_id, thumbnail_b64)
+        except Exception:
+            log.warning("Thumbnail store failed for alert=%s", alert_id, exc_info=True)
