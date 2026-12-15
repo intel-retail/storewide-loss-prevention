@@ -114,7 +114,7 @@ services:
       webserver
       --dbtype postgres
       --dbport 5432
-      --broker broker.scenescape.intel.com
+      --broker broker.scenescape.intel.com:8883
       --brokerauth /run/secrets/browser.auth
       --brokerrootcert /run/secrets/certs/scenescape-ca.pem
     healthcheck:
@@ -215,7 +215,7 @@ services:
     command: >
       --restauth /run/secrets/controller.auth
       --brokerauth /run/secrets/controller.auth
-      --broker broker.scenescape.intel.com
+      --broker broker.scenescape.intel.com:8883
       --ntp ntpserv
     configs:
       - source: tracker-config
@@ -264,7 +264,7 @@ services:
     command: >
       --restauth /run/secrets/controller.auth
       --brokerauth /run/secrets/controller.auth
-      --broker broker.scenescape.intel.com
+      --broker broker.scenescape.intel.com:8883
       --visibility_topic ${VISIBILITY:-regulated}
     volumes:
       - vol-media:/home/scenescape/SceneScape/media
