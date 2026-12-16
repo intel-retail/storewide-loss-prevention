@@ -458,6 +458,30 @@ def notify_frame(camera_id: str, timestamp: str, b64: str) -> None:
             sub._cond.notify_all()
 
 
+def peek_inline_frame(camera_id: str, timestamp: str = "") -> Optional[str]:
+    """Return the inline-cached frame for camera_id if it matches timestamp.
+
+    Dictionary lookup only (no decoding, no ring buffer, no RTSP), so it is
+    safe to call on the MQTT network thread to pair a detection with its frame
+    on arrival.
+    """
+    cached = _inline_cache.get(camera_id)
+    if not cached:
+        return None
+    cache_ts, cache_b64 = cached
+    if not timestamp:
+        return cache_b64
+    # Accept if the cached frame is within 2 seconds of the detection
+    try:
+        delta = abs(_parse_pipeline_ts(cache_ts) - _parse_pipeline_ts(timestamp))
+    except (ValueError, TypeError):
+        return cache_b64
+    if delta <= 2.0:
+        log.debug("inline cache hit camera=%s delta=%.3fs", camera_id, delta)
+        return cache_b64
+    return None
+
+
 def grab_frame_now(camera_id: str, timestamp: str = "") -> Optional[str]:
     """Synchronously return the best available frame for camera_id.
 
@@ -471,19 +495,9 @@ def grab_frame_now(camera_id: str, timestamp: str = "") -> Optional[str]:
     This function never blocks and never calls out to the network.
     """
     # 1. Inline cache — best source
-    cached = _inline_cache.get(camera_id)
-    if cached:
-        cache_ts, cache_b64 = cached
-        if not timestamp:
-            return cache_b64
-        # Accept if the cached frame is within 2 seconds of the detection
-        try:
-            delta = abs(_parse_pipeline_ts(cache_ts) - _parse_pipeline_ts(timestamp))
-            if delta <= 2.0:
-                log.debug("grab_frame_now: inline cache hit camera=%s delta=%.3fs", camera_id, delta)
-                return cache_b64
-        except (ValueError, TypeError):
-            return cache_b64
+    b64 = peek_inline_frame(camera_id, timestamp)
+    if b64:
+        return b64
 
     # 2. Ring buffer (separate subscriber + heartbeat)
     sub = _mqtt_subscribers.get(camera_id)

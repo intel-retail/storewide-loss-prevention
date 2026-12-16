@@ -186,11 +186,26 @@ DL Streamer Pipeline (per frame at 10 FPS)
       │  }
       │
       ▼
+MQTTAdapter._on_message()          ← paho network thread (decode + queue only)
+  │
+  ├─ Stamp mqtt_receive_time_ms (arrival time, before any queueing)
+  ├─ scenescape/image/camera/{id}: cache frame (notify_frame), not forwarded
+  ├─ scenescape/data/camera/{id}: pair detection with its cached frame
+  │   (peek_inline_frame) and queue it, keyed per camera — a newer detection
+  │   replaces a pending one (latest wins; counted in dropped_messages)
+  └─ Other topics (external, regulated, region events): queued, lossless, FIFO
+      │
+      ▼
+poi-mqtt-worker thread             ← single worker runs all handlers
+      │
+      ▼
 EventConsumer._handle_camera_event()
   │
   ├─ Parse camera_id from MQTT topic
   ├─ Extract person objects from payload
   ├─ Dedup persons by int_id within single message
+  ├─ Frame: use the adapter's snapshot (else grab_frame_now); decoded at most
+  │   once per message and cropped per person
   │
   ├─ For each person:
   │   ├─ Scan sub_objects.face[]
@@ -237,11 +252,19 @@ EventConsumer._handle_camera_event()
       │
       ├─ Log: "POI match: poi={id} camera={cam} similarity={score}"
       ├─ Store match metadata in Redis (TTL 1h)
-      ├─ Thumbnail capture (async, see §5)
+      ├─ AlertService.is_duplicate()? → store movement with poi_id, stop
+      │   (same dedup key as §4 — no thumbnail or payload for duplicates)
+      ├─ Thumbnail = person crop already built from this detection's frame
+      │   (no frame → background RTSP capture, see §5; never blocks)
       ├─ Build AlertPayload via AlertService.create_alert_payload()
       ├─ Store movement with poi_id
       └─ EventBus.publish("match_found", MatchFoundEvent)
 ```
+
+Camera detections are coalesced per camera so that a backend slower than the
+camera frame rate processes fewer frames rather than building an unbounded
+backlog (which made alert latency grow for the whole run). A WARNING is logged
+at most every 30 s while detections are being skipped.
 
 ### FAISS Index Architecture
 

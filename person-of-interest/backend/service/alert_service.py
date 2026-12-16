@@ -45,26 +45,37 @@ class AlertService:
         # Register as observer
         self._event_bus.subscribe("match_found", self._on_match_found)
 
+    @staticmethod
+    def _dedup_key(object_id: str, poi_id: str) -> str:
+        """Return the alert dedup key for an object/POI pair.
+
+        Stable Scenescape UUIDs are unique per physical person, so dedup is
+        per-object only — one alert per person per dedup window, regardless of
+        which POI matched.  This prevents cross-POI flapping when FAISS returns
+        different results on re-query.
+
+        Camera-local ``cam:*`` IDs are recycled across different people, so
+        per-object dedup would suppress alerts for completely different
+        individuals.  For these we dedup per object+poi, accepting the (rare)
+        risk of cross-POI flapping in exchange for not missing real alerts.
+        """
+        if object_id.startswith("cam:"):
+            return f"{object_id}:{poi_id}"
+        return object_id
+
+    def is_duplicate(self, object_id: str, poi_id: str) -> bool:
+        """Return True if an alert for this object/POI was already sent in the
+        current dedup window.
+
+        Lets callers skip building thumbnails and alert payloads that would be
+        discarded by the dedup check in ``_on_match_found``.
+        """
+        return self._event_repo.is_alert_sent(self._dedup_key(object_id, poi_id))
+
     def _on_match_found(self, event: MatchFoundEvent) -> None:
         """Observer callback when a POI match is found."""
         poi_id = event.alert.poi_id
-        # Dedup strategy depends on whether the object_id is a stable
-        # Scenescape UUID or a camera-local fallback like ``cam:Camera_01:1``.
-        #
-        # Stable UUIDs are unique per physical person, so dedup is per-object
-        # only — one alert per person per dedup window, regardless of which
-        # POI matched.  This prevents cross-POI flapping when FAISS returns
-        # different results on re-query.
-        #
-        # Camera-local ``cam:*`` IDs are recycled across different people, so
-        # per-object dedup would suppress alerts for completely different
-        # individuals.  For these we dedup per object+poi, accepting the
-        # (rare) risk of cross-POI flapping in exchange for not missing
-        # real alerts.
-        if event.object_id.startswith("cam:"):
-            dedup_key = f"{event.object_id}:{poi_id}"
-        else:
-            dedup_key = event.object_id
+        dedup_key = self._dedup_key(event.object_id, poi_id)
         # Idempotent: check if alert already sent for this key in this window
         if self._event_repo.is_alert_sent(dedup_key):
             log.debug("Alert already sent for object=%s (matched poi=%s), skipping", event.object_id, poi_id)
