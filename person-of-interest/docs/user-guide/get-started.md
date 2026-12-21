@@ -207,6 +207,12 @@ This downloads `face-detection-retail-0004`, `face-reidentification-retail-0095`
 FP16, and FP16-INT8 precisions. It also exports `clip-reid-market1501` (body re-ID)
 in both FP32 and FP16.
 
+For a fresh CLIP-ReID export, the log includes package versions and the
+checkpoint size and SHA-256 for comparison across runs. The digest is not
+verified against a trusted reference. A failed download or a missing or empty
+checkpoint stops preparation before ONNX export. Check the first failing
+stage and its error output before retrying `make download-models`.
+
 ## 7. Download Sample Videos
 
 Download the sample videos used by the camera replay streams. This fetches two
