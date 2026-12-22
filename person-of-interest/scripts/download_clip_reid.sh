@@ -69,7 +69,8 @@ docker run --rm \
 set -eo pipefail
 
 echo '--- Installing dependencies ---'
-pip install --no-cache-dir -q gdown torch torchvision openvino-dev onnx onnxscript yacs timm ftfy regex
+# CLIP-ReID loads the base model with torch.jit.load, unavailable in PyTorch 2.16.
+pip install --no-cache-dir -q gdown torch==2.15.0 torchvision==0.29.2 openvino-dev onnx onnxscript yacs timm ftfy regex
 python3 -c \"
 from importlib.metadata import version
 for package in ('gdown', 'torch', 'torchvision', 'onnx', 'onnxscript', 'openvino'):
