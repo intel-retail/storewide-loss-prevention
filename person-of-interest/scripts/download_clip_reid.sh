@@ -31,7 +31,7 @@ echo "  Volume:     ${VOLUME_NAME}"
 echo ""
 
 # Ensure volume exists
-docker volume create "${VOLUME_NAME}" 2>/dev/null || true
+docker volume create "${VOLUME_NAME}" >/dev/null
 
 # Check if all requested precisions already exist
 ALL_EXIST=true
@@ -39,7 +39,7 @@ IFS=',' read -ra PREC_ARR <<< "${PRECISIONS}"
 for PREC in "${PREC_ARR[@]}"; do
     DEST="/models/intel/${MODEL_NAME}/${PREC}"
     EXISTING=$(docker run --rm -v "${VOLUME_NAME}":/models debian:bookworm-slim \
-        sh -c "[ -f ${DEST}/${MODEL_NAME}.xml ] && [ -f ${DEST}/${MODEL_NAME}.bin ] && echo yes || echo no")
+        sh -c "[ -s ${DEST}/${MODEL_NAME}.xml ] && [ -s ${DEST}/${MODEL_NAME}.bin ] && echo yes || echo no")
     if [ "${EXISTING}" != "yes" ]; then
         ALL_EXIST=false
     fi
@@ -52,10 +52,6 @@ if [ "${ALL_EXIST}" = "true" ]; then
     exit 0
 fi
 
-echo "[1/3] Downloading pretrained checkpoint from Google Drive..."
-echo "[2/3] Exporting to ONNX..."
-echo "[3/3] Converting to OpenVINO IR (${PRECISION})..."
-echo ""
 echo "  This runs inside a temporary Docker container and may take a few minutes."
 echo ""
 
@@ -70,21 +66,35 @@ docker run --rm \
     -e NO_PROXY="${NO_PROXY:-}" \
     -e PYTHONWARNINGS="ignore::FutureWarning,ignore::UserWarning" \
     python:3.12-slim bash -c "
-set -e
+set -eo pipefail
 
 echo '--- Installing dependencies ---'
-pip install --no-cache-dir -q gdown torch torchvision openvino-dev onnx onnxscript yacs timm ftfy regex 2>&1 | tail -1
+# CLIP-ReID loads the base model with torch.jit.load, unavailable in PyTorch 2.16.
+pip install --no-cache-dir -q gdown torch==2.15.0 torchvision==0.29.2 openvino-dev onnx onnxscript yacs timm ftfy regex
+python3 -c \"
+from importlib.metadata import version
+for package in ('gdown', 'torch', 'torchvision', 'onnx', 'onnxscript', 'openvino'):
+    print(f'  {package}=={version(package)}')
+\"
 
 WORK=/tmp/clip-reid
-mkdir -p \${WORK} && cd \${WORK}
+mkdir -p \${WORK}
+cd \${WORK}
 
 echo '--- Cloning CLIP-ReID repository ---'
-apt-get update -qq && apt-get install -y -qq git >/dev/null 2>&1
-git clone --depth 1 https://github.com/Syliz517/CLIP-ReID.git repo 2>&1 | tail -1
+apt-get update -qq
+apt-get install -y -qq git >/dev/null
+git clone --quiet --depth 1 https://github.com/Syliz517/CLIP-ReID.git repo
 cd repo
 
 echo '--- Downloading pretrained checkpoint ---'
-gdown '${GDRIVE_FILE_ID}' -O checkpoint.pth 2>&1 | tail -3
+gdown '${GDRIVE_FILE_ID}' -O checkpoint.pth 2>&1 | sed -E 's@https?://[^[:space:]]+@[URL]@g'
+if [ ! -s checkpoint.pth ]; then
+    echo 'ERROR: CLIP-ReID checkpoint is missing or empty' >&2
+    exit 1
+fi
+stat -c '  Checkpoint: %s bytes' checkpoint.pth
+sha256sum checkpoint.pth
 
 echo '--- Patching for CPU-only export ---'
 python3 -c \"
@@ -158,7 +168,7 @@ torch.onnx.export(
     opset_version=14, do_constant_folding=True,
 )
 print('  ONNX export complete: clip_reid_market1501.onnx')
-\" 2>/dev/null
+\"
 
 echo '--- Converting to OpenVINO IR ---'
 
@@ -167,7 +177,7 @@ DEST_FP32=/models/intel/${MODEL_NAME}/FP32
 mkdir -p \${DEST_FP32}
 ovc clip_reid_market1501.onnx \
     --output_model \${DEST_FP32}/${MODEL_NAME}.xml \
-    --compress_to_fp16=False 2>/dev/null | tail -3
+    --compress_to_fp16=False
 echo '  FP32 export complete'
 
 # Export FP16 (for GPU inference)
@@ -175,7 +185,7 @@ DEST_FP16=/models/intel/${MODEL_NAME}/FP16
 mkdir -p \${DEST_FP16}
 ovc clip_reid_market1501.onnx \
     --output_model \${DEST_FP16}/${MODEL_NAME}.xml \
-    --compress_to_fp16=True 2>/dev/null | tail -3
+    --compress_to_fp16=True
 echo '  FP16 export complete'
 
 echo ''

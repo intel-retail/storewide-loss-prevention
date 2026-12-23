@@ -205,7 +205,15 @@ make download-models
 This downloads `face-detection-retail-0004`, `face-reidentification-retail-0095`,
 `person-detection-retail-0013`, and `person-reidentification-retail-0277` in FP32,
 FP16, and FP16-INT8 precisions. It also exports `clip-reid-market1501` (body re-ID)
-in both FP32 and FP16.
+in both FP32 and FP16. The temporary export container uses PyTorch 2.15.0
+and torchvision 0.29.2 because CLIP-ReID requires `torch.jit.load` to load
+the base model. These pins do not affect the inference containers.
+
+For a fresh CLIP-ReID export, the log includes package versions and the
+checkpoint size and SHA-256 for comparison across runs. The digest is not
+verified against a trusted reference. A failed download or a missing or empty
+checkpoint stops preparation before ONNX export. Check the first failing
+stage and its error output before retrying `make download-models`.
 
 ## 7. Download Sample Videos
 
