@@ -179,6 +179,15 @@ init: gen-zone-config
 
 # ---- Full Stack (Scenescape + LP) ----
 
+.PHONY: prepare-results
+prepare-results:
+	@mkdir -p -- "$(RESULTS_PATH)/ba" "$(RESULTS_PATH)/swlp"
+	@dir="$(RESULTS_PATH)/swlp"; \
+	if [ -L "$$dir" ] || [ "$$(stat -c '%u:%g' -- "$$dir")" != "$$(id -u):$$(id -g)" ]; then \
+		echo "Expected $$dir to be a directory owned by the current user and primary group" >&2; exit 1; \
+	fi; \
+	chmod g+rwx -- "$$dir"
+
 .PHONY: up
 
 ifeq ($(SEARCH_ONLY_LOWER),true)
@@ -188,10 +197,9 @@ up:
 	@echo "=== SEARCH_ONLY=true → starting standalone search stack only (SceneScape + LP skipped) ==="
 	@$(MAKE) run-search
 else
-up: validate-device download-sample-data
+up: validate-device download-sample-data prepare-results
 	@ZONE_CONFIG="$(abspath $(USECASE_ZONE_CONFIG))" $(MAKE) -C $(SCENESCAPE_DIR) APP_DIR=$(CURDIR) RESOURCE_CONFIG=$(RESOURCE_CONFIG) init init-sample-data download-models init-volumes
 	@$(MAKE) patch-device
-	@mkdir -p $(RESULTS_PATH) $(RESULTS_PATH)/ba $(RESULTS_PATH)/swlp
 	@if [ "$(REGISTRY)" = "true" ]; then \
 		echo "Pulling LP images from $(REGISTRY_URL)..."; \
 		DOCKER_REGISTRY=$(REGISTRY_URL) $(COMPOSE_ALL) pull; \

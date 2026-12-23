@@ -161,6 +161,22 @@ continue to run normally.
 9. Starts all Scenescape and LP containers.
 8. Imports the scene map into Scenescape.
 
+### Application metrics permissions
+
+Run `make up` as the user who owns the results directory. The Scene
+Understanding Service keeps its image user and joins the host's primary
+group (`HOST_GID` in the generated `docker/.env`). `make prepare-results`
+grants that group access to `results/swlp` even with a `0022` umask.
+Use a dedicated results directory with a trusted group. The `swlp`
+subdirectory must not be a symlink and must belong to the invoking user
+and primary group. If it does not, select a fresh `RESULTS_PATH` rather
+than recursively changing ownership of previous runs.
+
+If application metrics are missing, check the service logs for
+`PermissionError` and compare `id` inside the service with
+`stat -c '%u:%g %a' results/swlp` on the host. Files in `results/ba`
+do not confirm that the application can write its own metrics.
+
 ## 7. View Logs
 
 ```bash
