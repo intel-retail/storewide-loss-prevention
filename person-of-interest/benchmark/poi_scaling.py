@@ -31,7 +31,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -158,6 +158,8 @@ def docker_compose(app_dir: str, action: str) -> int:
     result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
     if result.returncode != 0 and "down" not in action:
         logger.warning("docker compose stderr:\n%s", result.stderr[-500:])
+        if action.startswith("up "):
+            raise RuntimeError(f"docker compose {action} failed (exit {result.returncode})")
     return result.returncode
 
 
@@ -663,64 +665,70 @@ def _wait_for_camera_rtsp_ready(camera_name: str, timeout: int = 60) -> bool:
     svc_idx = camera_name.split("-")[-1] if "-" in camera_name else "3"
     container_name = f"storewide-lp-lp-cams-{svc_idx}-1"
 
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    api_seen = False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
             result = subprocess.run(
                 "docker exec storewide-lp-mediaserver-1 "
                 "wget -qO- 'http://localhost:9997/v3/paths/list'",
                 shell=True, capture_output=True, text=True, timeout=5,
             )
-            if result.returncode == 0 and camera_name in result.stdout:
+            data = json.loads(result.stdout) if result.returncode == 0 else None
+        except (subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+            logger.warning("MediaMTX path query failed: %s", exc)
+            data = None
+
+        paths = data.get("items") if isinstance(data, dict) else None
+        if isinstance(paths, list):
+            api_seen = True
+            if any(isinstance(path, dict) and path.get("name") == camera_name
+                   and path.get("ready") is True for path in paths):
                 logger.info("RTSP stream camera=%s is ready (confirmed via MediaMTX API)", camera_name)
                 return True
-        except Exception:
-            pass
+        elif not api_seen:
+            # Some MediaMTX deployments do not expose the control API.
+            running = subprocess.run(
+                f"docker inspect {container_name} --format '{{{{.State.Running}}}}'",
+                shell=True, capture_output=True, text=True,
+            ).stdout.strip()
+            if running == "true":
+                logger.warning("MediaMTX API unavailable; only publisher %s confirmed running", container_name)
+                time.sleep(3)
+                return True
 
-        running = subprocess.run(
-            f"docker inspect {container_name} --format '{{{{.State.Running}}}}'",
-            shell=True, capture_output=True, text=True,
-        ).stdout.strip()
-        if running == "true":
-            time.sleep(3)
-            logger.info("RTSP container %s is running — stream likely ready", container_name)
-            return True
-
-        elapsed = int(timeout - (deadline - time.time()))
+        elapsed = int(timeout - (deadline - time.monotonic()))
         if elapsed % 15 < 4:
             logger.info("  RTSP camera=%s not ready yet … (%ds elapsed)", camera_name, elapsed)
         time.sleep(3)
 
-    logger.warning("RTSP stream camera=%s not confirmed within %ds — DLStreamer may fail to connect",
-                   camera_name, timeout)
+    logger.warning("RTSP stream camera=%s not confirmed within %ds", camera_name, timeout)
     return False
 
 
 def _wait_for_first_detection(timeout: int = 60, poll_interval: int = 3,
                                camera_filter: Optional[str] = None) -> bool:
     camera_label = f" from camera={camera_filter}" if camera_filter else ""
-    since = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-    deadline = time.time() + timeout
+    camera_pattern = re.compile(rf"\bcamera={re.escape(camera_filter)}(?=\s|$)") if camera_filter else None
+    since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    deadline = time.monotonic() + timeout
     attempt = 0
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         result = subprocess.run(
             f"docker logs --since {since} poi-backend 2>&1",
             shell=True, capture_output=True, text=True)
-        output = result.stdout + result.stderr
-        is_detection = (
-            "POI match" in output or
-            "face embedding" in output.lower() or
-            "detections" in output.lower() or
-            "poi_detections" in output
-        )
-        if is_detection:
-            if camera_filter is None or f"camera={camera_filter}" in output:
-                elapsed = int(timeout - (deadline - time.time()))
+        if result.returncode != 0:
+            raise RuntimeError(f"Cannot read poi-backend logs (exit {result.returncode})")
+        for line in result.stdout.splitlines():
+            if camera_pattern and not camera_pattern.search(line):
+                continue
+            if "POI match:" in line or "Face embedding found:" in line:
+                elapsed = int(timeout - (deadline - time.monotonic()))
                 logger.info("First detection seen%s after ~%ds — pipeline is warm",
                             camera_label, elapsed)
                 return True
         if attempt % 4 == 0:
-            remaining = int(deadline - time.time())
+            remaining = int(deadline - time.monotonic())
             logger.info("  Waiting for first detection%s … (%ds remaining)", camera_label, remaining)
         attempt += 1
         time.sleep(poll_interval)
@@ -772,8 +780,11 @@ def scale_pipeline_services(app_dir: str, num_scenes: int,
         logger.info("Removing stale containers for new services: %s …", " ".join(new_cam_services))
         docker_compose(app_dir, f"rm -f {' '.join(new_cam_services)}")
 
-    logger.info("Starting new camera streams …")
-    docker_compose(app_dir, "up -d --no-recreate --remove-orphans")
+    # Make starts the POI backend and its fixed-name dependencies in a separate
+    # project. An untargeted SceneScape up would try to create them again.
+    streams = ["lp-cams", "lp-cams-2", "lp-video", "lp-video-2"]
+    streams.extend(f"lp-video-{base_camera_count + i}" for i in range(1, num_scenes - 1))
+    docker_compose(app_dir, f"up -d --no-recreate --remove-orphans {' '.join(streams)}")
 
     project = "storewide-lp"
     if num_scenes > 1:
@@ -785,7 +796,7 @@ def scale_pipeline_services(app_dir: str, num_scenes: int,
             f"'chmod a+rwxt /data && "
             f"mkdir -p /data/user_defined_pipelines && "
             f"chown 1999:1999 /data/user_defined_pipelines'",
-            shell=True, capture_output=True, text=True,
+            shell=True, capture_output=True, text=True, check=True,
         )
 
     if new_cam_services:
@@ -814,7 +825,8 @@ def scale_pipeline_services(app_dir: str, num_scenes: int,
     if num_scenes > 1:
         new_cam = get_new_camera_name(app_dir, num_scenes)
         if new_cam:
-            _wait_for_camera_rtsp_ready(new_cam, timeout=60)
+            if not _wait_for_camera_rtsp_ready(new_cam, timeout=60):
+                raise TimeoutError(f"RTSP startup timeout for {new_cam}")
 
     logger.info("Recreating DLStreamer container(s) for %d scene(s) …", num_scenes)
     if num_scenes == 1:
@@ -825,6 +837,6 @@ def scale_pipeline_services(app_dir: str, num_scenes: int,
     docker_compose(app_dir, f"up -d --force-recreate --remove-orphans {video_services}")
 
     new_cam_for_warmup = get_new_camera_name(app_dir, num_scenes)
-    _wait_for_first_detection(timeout=wait, poll_interval=3, camera_filter=new_cam_for_warmup)
-    logger.info("Pipeline warm — adding 10s stabilisation buffer …")
+    if _wait_for_first_detection(timeout=wait, poll_interval=3, camera_filter=new_cam_for_warmup):
+        logger.info("First detection confirmed; adding 10s stabilisation buffer")
     time.sleep(10)
